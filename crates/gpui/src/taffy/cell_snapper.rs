@@ -137,7 +137,7 @@ impl CellSnapper {
             } else {
                 min_width
             };
-            taffy_style.min_size.width = taffy::style::Dimension::length(min_width);
+            taffy_style.min_size.width = taffy::style::LengthPercentageAuto::length(min_width);
         }
         let id = if children.is_empty() {
             tree.new_leaf(taffy_style)
@@ -550,7 +550,7 @@ impl CellSnapper {
             })
         };
         !content.is_empty()
-            && style.justify_content == Some(taffy::style::JustifyContent::CENTER)
+            && style.justify_content == taffy::style::JustifyContent::CENTER
             && is_row(style)
             && pads_at_most_one_cell()
             && leaves_no_room_inside_padding()
@@ -859,7 +859,7 @@ fn widen_text_widths(
     if let Some(width) = text_width(style.size.width) {
         let widened = snap_length(taffy_style.size.width, |value| value.max(width));
         if widened != taffy_style.size.width && taffy_style.max_size.width.is_auto() {
-            taffy_style.max_size.width = taffy::style::Dimension::percent(1.);
+            taffy_style.max_size.width = taffy::style::LengthPercentageAuto::percent(1.);
         }
         taffy_style.size.width = widened;
     }
@@ -886,7 +886,9 @@ fn snap_style_to_cells(style: &mut taffy::style::Style, cell: Size<f32>) {
     let snap_x = |value| round_to_cell(value, cell.width);
     let snap_y = |value| round_to_cell(value, cell.height);
     let snap_spacing_x = |value| round_spacing_to_cells(value, cell.width);
-    for size in [&mut style.size, &mut style.min_size, &mut style.max_size] {
+    style.size.width = snap_length(style.size.width, snap_width);
+    style.size.height = snap_length(style.size.height, snap_height);
+    for size in [&mut style.min_size, &mut style.max_size] {
         size.width = snap_length(size.width, snap_width);
         size.height = snap_length(size.height, snap_height);
     }
@@ -1043,7 +1045,7 @@ mod tests {
         );
         assert_eq!(
             taffy_style.max_size.width,
-            taffy::style::Dimension::percent(1.)
+            taffy::style::LengthPercentageAuto::percent(1.)
         );
     }
 
@@ -1060,13 +1062,13 @@ mod tests {
         ));
         let mut body = taffy::style::Style {
             max_size: TaffySize {
-                width: taffy::style::Dimension::length(240.),
-                height: taffy::style::Dimension::auto(),
+                width: taffy::style::LengthPercentageAuto::length(240.),
+                height: taffy::style::LengthPercentageAuto::auto(),
             },
             ..Default::default()
         };
         widen_text_widths(&mut body, &body_style, 8., f32::INFINITY);
-        assert!(cells(body.max_size.width) >= 49.);
+        assert!(cells(body.max_size.width.into()) >= 49.);
     }
 
     #[test]
@@ -1104,8 +1106,8 @@ mod tests {
         )));
         let mut taffy_style = taffy::style::Style {
             min_size: TaffySize {
-                width: taffy::style::Dimension::length(160.),
-                height: taffy::style::Dimension::auto(),
+                width: taffy::style::LengthPercentageAuto::length(160.),
+                height: taffy::style::LengthPercentageAuto::auto(),
             },
             ..Default::default()
         };
@@ -1288,7 +1290,7 @@ mod tests {
         let width = |node| tree.style(node).unwrap().size.width;
         assert_eq!(
             tree.style(frame.into()).unwrap().min_size.width,
-            Dimension::length(640.)
+            taffy::style::LengthPercentageAuto::length(640.)
         );
         assert_eq!(width(results), Dimension::length(624.));
         assert_eq!(width(footer), Dimension::length(320.));
@@ -1334,12 +1336,12 @@ mod tests {
                 height: Dimension::length(22.),
             },
             min_size: TaffySize {
-                width: Dimension::auto(),
-                height: Dimension::length(1.),
+                width: LengthPercentageAuto::auto(),
+                height: LengthPercentageAuto::length(1.),
             },
             max_size: TaffySize {
-                width: Dimension::auto(),
-                height: Dimension::percent(0.5),
+                width: LengthPercentageAuto::auto(),
+                height: LengthPercentageAuto::percent(0.5),
             },
             margin: TaffyRect {
                 left: LengthPercentageAuto::length(3.),
@@ -1369,9 +1371,9 @@ mod tests {
 
         assert_eq!(style.size.width, Dimension::length(8.));
         assert_eq!(style.size.height, Dimension::length(16.));
-        assert_eq!(style.min_size.width, Dimension::auto());
-        assert_eq!(style.min_size.height, Dimension::length(1.));
-        assert_eq!(style.max_size.height, Dimension::percent(0.5));
+        assert_eq!(style.min_size.width, LengthPercentageAuto::auto());
+        assert_eq!(style.min_size.height, LengthPercentageAuto::length(1.));
+        assert_eq!(style.max_size.height, LengthPercentageAuto::percent(0.5));
         assert_eq!(style.margin.top, LengthPercentageAuto::length(-16.));
         assert_eq!(style.margin.bottom, LengthPercentageAuto::auto());
         assert_eq!(style.margin.left, LengthPercentageAuto::length(8.));

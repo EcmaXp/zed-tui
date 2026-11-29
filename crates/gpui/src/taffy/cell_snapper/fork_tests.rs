@@ -216,7 +216,12 @@ fn truncation_keeps_text_that_fits_exactly_beside_the_affix() {
     let cx = TestAppContext::build(TestDispatcher::new(0), None);
     let text_system = cx.text_system().clone();
     let font_id = text_system.resolve_font(&crate::font(".ZedMono"));
-    let mut wrapper = crate::LineWrapper::new(font_id, px(16.), text_system.clone());
+    let mut wrapper = crate::LineWrapper::new(
+        font_id,
+        px(16.),
+        text_system.clone(),
+        crate::CharWidthCache::default(),
+    );
     let text = "aa bbb cccc ddddd eeee ffff gggg";
     let runs = [crate::TextRun {
         len: text.len(),
