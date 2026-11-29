@@ -511,10 +511,11 @@ pub fn start_snapshot(
     keys: Vec<String>,
     ansi: bool,
 ) -> Result<Started> {
+    let os = gpui::Platform::platform_info(&*platform).os;
     let keystrokes = keys
         .iter()
         .map(|key| {
-            gpui::Keystroke::parse(key)
+            gpui::Keystroke::parse_with_os(key, os)
                 .map(gpui::Keystroke::with_simulated_ime)
                 .with_context(|| format!("parsing key {key:?}"))
         })

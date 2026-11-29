@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PlatformInput, Point, ScrollDelta, ScrollWheelEvent, TouchPhase, point,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point,
 };
 use gpui_tui::cell_center;
 
@@ -143,11 +143,12 @@ impl InputTranslator {
 }
 
 fn scroll(position: Point<gpui::Pixels>, x: f32, y: f32, modifiers: Modifiers) -> PlatformInput {
-    PlatformInput::ScrollWheel(ScrollWheelEvent {
+    PlatformInput::Scroll(ScrollEvent {
         position,
         delta: ScrollDelta::Lines(point(x, y)),
         modifiers,
         touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
     })
 }
 
@@ -225,7 +226,7 @@ fn key_down(code: KeyCode, mut modifiers: Modifiers) -> Option<KeyDownEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::px;
+    use gpui::{OperatingSystem, px};
 
     fn keystroke(code: KeyCode, modifiers: Modifiers) -> Keystroke {
         key_down(code, modifiers).unwrap().keystroke
@@ -239,11 +240,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            keystroke(KeyCode::Char('P'), modifiers).unparse(),
+            keystroke(KeyCode::Char('P'), modifiers).unparse(OperatingSystem::Linux),
             "ctrl-shift-p"
         );
         assert_eq!(
-            keystroke(KeyCode::Char('p'), modifiers).unparse(),
+            keystroke(KeyCode::Char('p'), modifiers).unparse(OperatingSystem::Linux),
             "ctrl-shift-p"
         );
     }
@@ -251,7 +252,7 @@ mod tests {
     #[test]
     fn function_keys_and_alt_letters() {
         assert_eq!(
-            keystroke(KeyCode::Function(1), Modifiers::default()).unparse(),
+            keystroke(KeyCode::Function(1), Modifiers::default()).unparse(OperatingSystem::Linux),
             "f1"
         );
         let alt_x = keystroke(
@@ -261,14 +262,14 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(alt_x.unparse(), "alt-x");
+        assert_eq!(alt_x.unparse(OperatingSystem::Linux), "alt-x");
         assert_eq!(alt_x.key_char, None);
     }
 
     #[test]
     fn typed_characters_carry_text() {
         let upper = keystroke(KeyCode::Char('A'), Modifiers::default());
-        assert_eq!(upper.unparse(), "shift-a");
+        assert_eq!(upper.unparse(OperatingSystem::Linux), "shift-a");
         assert_eq!(upper.key_char.as_deref(), Some("A"));
 
         let question = keystroke(
