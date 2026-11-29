@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AtlasKey, Bounds, ContentMask, Hsla, IsZero, MonochromeSprite, Path, Point, PrimitiveBatch,
-    Quad, Rgba, ScaledPixels, Scene, Style, Underline,
+    AtlasKey, Bounds, ContentMask, Hsla, IsZero, MonochromeSprite, PaintedPath, PathCurve,
+    PathPaint, PathTile, Point, PrimitiveBatch, Quad, Rgba, ScaledPixels, Scene, Style, Underline,
 };
 
 use crate::{
@@ -173,6 +173,9 @@ pub(crate) struct RasterScratch {
     line_cursors: Vec<LineCursor>,
     rules_by_row: Vec<Vec<Range<i32>>>,
     path_cells: Vec<bool>,
+    path_paints: Vec<PathPaint>,
+    path_curves: Vec<PathCurve>,
+    path_tiles: Vec<PathTile>,
 }
 
 pub(crate) fn rasterize_scene(
@@ -695,11 +698,23 @@ impl Rasterizer<'_> {
         }
     }
 
-    fn path(&mut self, path: &Path<ScaledPixels>) {
-        let Some(color) = path.color.as_solid().filter(|color| color.a > 0.) else {
+    fn path(&mut self, path: &PaintedPath) {
+        let scratch = &mut *self.scratch;
+        scratch.path_paints.clear();
+        scratch.path_curves.clear();
+        scratch.path_tiles.clear();
+        path.append_to(
+            &mut scratch.path_paints,
+            &mut scratch.path_curves,
+            &mut scratch.path_tiles,
+        );
+        let Some(paint) = scratch.path_paints.first().copied() else {
             return;
         };
-        let Some(rect) = clipped(&path.bounds, &path.content_mask) else {
+        let Some(color) = paint.color.as_solid().filter(|color| color.a > 0.) else {
+            return;
+        };
+        let Some(rect) = clipped(&paint.bounds, &paint.content_mask) else {
             return;
         };
         let rgba = color.to_rgb();
@@ -708,34 +723,35 @@ impl Rasterizer<'_> {
         if rows.is_empty() || cols.is_empty() {
             return;
         }
+        let mask = to_bounds(&paint.content_mask.bounds);
+        let even_odd = paint.even_odd.as_bool();
         let width = cols.len();
-        let path_cells = &mut self.scratch.path_cells;
+        let path_cells = &mut scratch.path_cells;
         path_cells.clear();
         path_cells.resize(rows.len() * width, false);
-        for triangle in path.vertices.chunks_exact(3) {
-            let triangle = [0, 1, 2].map(|index| {
-                let position = triangle[index].xy_position;
-                (position.x.0, position.y.0)
-            });
-            let min = |values: [f32; 3]| values.into_iter().fold(f32::INFINITY, f32::min);
-            let max = |values: [f32; 3]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-            let (xs, ys) = (triangle.map(|point| point.0), triangle.map(|point| point.1));
-            let triangle_rows = intersect(
-                cells_with_centers_between(min(ys), max(ys), CELL_HEIGHT),
+        for tile in &scratch.path_tiles {
+            let top_left = clamp_point(tile.top_left, mask.origin, mask.bottom_right());
+            let bottom_right = clamp_point(tile.bottom_right, top_left, mask.bottom_right());
+            let tile_rows = intersect(
+                cells_with_centers_between(top_left.y, bottom_right.y, CELL_HEIGHT),
                 &rows,
             );
-            let triangle_cols = intersect(
-                cells_with_centers_between(min(xs), max(xs), CELL_WIDTH),
+            let tile_cols = intersect(
+                cells_with_centers_between(top_left.x, bottom_right.x, CELL_WIDTH),
                 &cols,
             );
-            for row in triangle_rows {
-                for col in triangle_cols.clone() {
+            for row in tile_rows {
+                for col in tile_cols.clone() {
                     let index = (row - rows.start) as usize * width + (col - cols.start) as usize;
-                    let center = device_cell_center(col, row);
                     if let Some(covered) = path_cells.get_mut(index)
                         && !*covered
                     {
-                        *covered = triangle_contains(&triangle, (center.x, center.y));
+                        *covered = tile_covers(
+                            tile,
+                            &scratch.path_curves,
+                            even_odd,
+                            device_cell_center(col, row),
+                        );
                     }
                 }
             }
@@ -895,24 +911,80 @@ impl Rasterizer<'_> {
     }
 }
 
-fn triangle_contains(triangle: &[(f32, f32); 3], point: (f32, f32)) -> bool {
-    let sign = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
-        (a.0 - c.0) * (b.1 - c.1) - (b.0 - c.0) * (a.1 - c.1)
-    };
-    let d1 = sign(point, triangle[0], triangle[1]);
-    let d2 = sign(point, triangle[1], triangle[2]);
-    let d3 = sign(point, triangle[2], triangle[0]);
-    let has_negative = d1 < 0. || d2 < 0. || d3 < 0.;
-    let has_positive = d1 > 0. || d2 > 0. || d3 > 0.;
-    !(has_negative && has_positive)
+fn clamp_point(value: Point<f32>, min: Point<f32>, max: Point<f32>) -> Point<f32> {
+    Point::new(value.x.max(min.x).min(max.x), value.y.max(min.y).min(max.y))
+}
+
+fn tile_covers(tile: &PathTile, curves: &[PathCurve], even_odd: bool, center: Point<f32>) -> bool {
+    if center.x < tile.curves_top_left.x
+        || center.y < tile.curves_top_left.y
+        || center.x > tile.curves_bottom_right.x
+        || center.y > tile.curves_bottom_right.y
+    {
+        return true;
+    }
+    let start = tile.curve_start as usize;
+    let end = start + tile.curve_count as usize;
+    let mut winding = tile.backdrop;
+    for curve in curves.get(start..end).unwrap_or(&[]) {
+        if curve.p0.x.min(curve.p1.x) >= center.x + 0.5 {
+            break;
+        }
+        if curve.p0.y < center.y + 0.5 {
+            let step = if curve.sign < 0. { -1 } else { 1 };
+            if curve_crosses_left_of(curve, center) {
+                winding += step;
+            }
+            winding += endpoint_correction(curve.p0, step, tile.reference, center);
+            winding += endpoint_correction(curve.p1, -step, tile.reference, center);
+        }
+    }
+    if even_odd {
+        winding % 2 != 0
+    } else {
+        winding != 0
+    }
+}
+
+fn curve_crosses_left_of(curve: &PathCurve, center: Point<f32>) -> bool {
+    if !(curve.p0.y <= center.y && center.y < curve.p1.y) {
+        return false;
+    }
+    if curve.p0.x.max(curve.p1.x) < center.x {
+        return true;
+    }
+    let t = monotone_quadratic_root(curve.a.y, curve.b.y, curve.p0.y - center.y);
+    (curve.a.x * t + curve.b.x) * t + curve.p0.x < center.x
+}
+
+fn endpoint_correction(
+    endpoint: Point<f32>,
+    step: i32,
+    reference: Point<f32>,
+    center: Point<f32>,
+) -> i32 {
+    if endpoint.x <= reference.x {
+        -step * (i32::from(endpoint.y <= center.y) - i32::from(endpoint.y <= reference.y))
+    } else {
+        0
+    }
+}
+
+fn monotone_quadratic_root(a: f32, b: f32, c: f32) -> f32 {
+    let discriminant = (b * b - 4. * a * c).max(0.);
+    let denominator = b + discriminant.sqrt();
+    if denominator == 0. {
+        return 0.;
+    }
+    (-2. * c / denominator).clamp(0., 1.)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{
-        AtlasTextureId, AtlasTextureKind, AtlasTile, DevicePixels, MonochromeSprite, Size, point,
-        px, size,
+        AtlasTextureId, AtlasTextureKind, AtlasTile, DevicePixels, FillOptions, FillRule,
+        MonochromeSprite, PathBuilder, PathStyle, Size, point, px, size,
     };
 
     fn rasterize(
@@ -964,8 +1036,26 @@ mod tests {
         Rgb::new(r, g, b)
     }
 
+    fn polygon_winding(points: &[Point<f32>], center: Point<f32>) -> i32 {
+        let mut winding = 0;
+        for (start, end) in points.iter().zip(points.iter().cycle().skip(1)) {
+            let (upper, lower, step) = if start.y <= end.y {
+                (start, end, 1)
+            } else {
+                (end, start, -1)
+            };
+            if upper.y <= center.y && center.y < lower.y {
+                let x = upper.x + (lower.x - upper.x) * (center.y - upper.y) / (lower.y - upper.y);
+                if x < center.x {
+                    winding += step;
+                }
+            }
+        }
+        winding
+    }
+
     #[test]
-    fn paths_cover_the_cells_whose_centers_lie_inside_a_triangle() {
+    fn paths_cover_the_cells_whose_centers_lie_inside_them() {
         let atlas = TuiAtlas::default();
         let (cols, rows) = (24u16, 12u16);
         let mut seed = 0x2545_f491_u32;
@@ -976,53 +1066,63 @@ mod tests {
             (seed % 10_000) as f32 / 10_000. * bound
         };
         let mut covering_paths = 0;
-        for _ in 0..50 {
+        for iteration in 0..50 {
             let width = cols as f32 * CELL_WIDTH;
             let height = rows as f32 * CELL_HEIGHT;
-            let mut path = Path::new(point(px(next(width)), px(next(height))));
+            let mut points = vec![point(next(width), next(height))];
             for _ in 0..6 {
-                path.line_to(point(
-                    px(next(width + 40.) - 20.),
-                    px(next(height + 40.) - 20.),
-                ));
+                points.push(point(next(width + 40.) - 20., next(height + 40.) - 20.));
             }
-            path.color = Hsla::white().opacity(0.5).into();
-            let mut path = path.scale(1.);
-            path.content_mask = ContentMask {
-                bounds: scaled_bounds(next(40.), next(40.), next(width), next(height)),
+            let fill_rule = if iteration % 2 == 0 {
+                FillRule::EvenOdd
+            } else {
+                FillRule::NonZero
             };
+            let mut builder =
+                PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule }));
+            let polygon: Vec<_> = points.iter().map(|p| point(px(p.x), px(p.y))).collect();
+            builder.add_polygon(&polygon, true);
+            let path = builder.build().expect("a polygon builds into a path");
+            let mask = Bounds {
+                origin: point(next(40.), next(40.)),
+                size: size(next(width), next(height)),
+            };
+            let content_mask = ContentMask {
+                bounds: Bounds {
+                    origin: point(px(mask.origin.x), px(mask.origin.y)),
+                    size: size(px(mask.size.width), px(mask.size.height)),
+                },
+            };
+            let color = Hsla::white().opacity(0.5);
+            let painted = PaintedPath::new(path, 1., content_mask, color.into());
 
             let mut expected = CellGrid::new(cols, rows, Rgb::default());
-            if let Some(rect) = clipped(&path.bounds, &path.content_mask) {
-                let triangles: Vec<[(f32, f32); 3]> = path
-                    .vertices
-                    .chunks_exact(3)
-                    .map(|triangle| {
-                        [0, 1, 2].map(|index| {
-                            let position = triangle[index].xy_position;
-                            (position.x.0, position.y.0)
-                        })
-                    })
-                    .collect();
-                for row in covered_rows(&rect) {
-                    for col in covered_cols(&rect) {
-                        let center = device_cell_center(col, row);
-                        if triangles
-                            .iter()
-                            .any(|triangle| triangle_contains(triangle, (center.x, center.y)))
-                            && let Some(cell) = expected.cell_mut(col, row)
-                        {
-                            cell.bg = cell.bg.blend(Hsla::white().opacity(0.5));
-                        }
+            for row in 0..i32::from(rows) {
+                for col in 0..i32::from(cols) {
+                    let center = device_cell_center(col, row);
+                    let inside_mask = mask.left() <= center.x
+                        && center.x <= mask.right()
+                        && mask.top() <= center.y
+                        && center.y <= mask.bottom();
+                    let winding = polygon_winding(&points, center);
+                    let inside_path = match fill_rule {
+                        FillRule::EvenOdd => winding % 2 != 0,
+                        FillRule::NonZero => winding != 0,
+                    };
+                    if inside_mask
+                        && inside_path
+                        && let Some(cell) = expected.cell_mut(col, row)
+                    {
+                        cell.bg = cell.bg.blend(color);
                     }
                 }
             }
 
             let mut scene = Scene::default();
-            scene.insert_primitive(path);
+            scene.insert_primitive(painted);
             scene.finish();
             let grid = rasterize(&scene, &atlas, cols, rows).0;
-            assert_eq!(grid, expected);
+            assert_eq!(grid, expected, "path {iteration}");
             covering_paths += (grid.cells.iter().any(|cell| cell.bg != Rgb::default())) as usize;
         }
         assert!(
@@ -1265,7 +1365,7 @@ mod tests {
         let atlas = TuiAtlas::default();
         let mut scene = Scene::default();
         scene.insert_primitive(toggle_box(0., 16.));
-        scene.push_layer(scaled_bounds(0., 0., 16., 16.));
+        scene.push_layer();
         scene.insert_primitive(glyph_sprite(&atlas, '✓', 8.));
         scene.pop_layer();
         scene.finish();
@@ -1379,7 +1479,7 @@ mod tests {
         scene.insert_primitive(toggle_box(0., 16.));
         scene.insert_primitive(toggle_box(16., 16.));
         scene.insert_primitive(hollow_cursor(40., 8., Hsla::white()));
-        scene.push_layer(scaled_bounds(0., 0., 16., 16.));
+        scene.push_layer();
         scene.insert_primitive(glyph_sprite(&atlas, '✓', 8.));
         scene.pop_layer();
         scene.finish();
@@ -1608,13 +1708,6 @@ mod tests {
         let grid = rasterize(&scene, &atlas, 3, 2).0;
         assert_eq!(grid.row_text(0), "한 ");
         assert_eq!(grid.row_text(1), " │ ");
-    }
-
-    #[test]
-    fn triangle_hit_test() {
-        let triangle = [(0., 0.), (10., 0.), (0., 10.)];
-        assert!(triangle_contains(&triangle, (2., 2.)));
-        assert!(!triangle_contains(&triangle, (9., 9.)));
     }
 
     fn scaled_bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
@@ -1872,7 +1965,7 @@ mod tests {
     fn glyph_sprite(atlas: &TuiAtlas, ch: char, x: f32) -> MonochromeSprite {
         MonochromeSprite {
             order: 0,
-            pad: 0,
+            animation: gpui::SpriteAnimationId::NONE,
             bounds: scaled_bounds(x, 3., 8., 16.),
             content_mask: full_mask(),
             color: Hsla::white(),
@@ -1916,7 +2009,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let mut scene = Scene::default();
-        scene.push_layer(scaled_bounds(0., 0., 64., 16.));
+        scene.push_layer();
         scene.insert_primitive(glyph_sprite(&atlas, 'a', 19.5));
         scene.pop_layer();
         scene.insert_primitive(Quad {
@@ -1926,7 +2019,7 @@ mod tests {
         });
         scene.insert_primitive(MonochromeSprite {
             order: 0,
-            pad: 0,
+            animation: gpui::SpriteAnimationId::NONE,
             bounds: scaled_bounds(8., 4., 9., 9.),
             content_mask: full_mask(),
             color: Hsla::white(),
@@ -1961,7 +2054,7 @@ mod tests {
             border_widths: gpui::Edges::all(ScaledPixels(1.)),
             ..Default::default()
         });
-        scene.push_layer(scaled_bounds(0., 0., 48., 32.));
+        scene.push_layer();
         scene.insert_primitive(glyph_sprite(&atlas, 'a', 16.));
         scene.pop_layer();
         scene.finish();
@@ -1975,7 +2068,7 @@ mod tests {
         let atlas = TuiAtlas::default();
         let mut scene = Scene::default();
         scene.insert_primitive(fill_quad(0., 7., 48., 1., Hsla::white()));
-        scene.push_layer(scaled_bounds(0., 0., 48., 16.));
+        scene.push_layer();
         scene.insert_primitive(glyph_sprite(&atlas, 'a', 0.));
         scene.pop_layer();
         scene.finish();
@@ -2013,7 +2106,7 @@ mod tests {
         let mut scrolled = glyph_sprite(&atlas, 'x', 10.);
         scrolled.bounds.origin.y = ScaledPixels(-2.);
         scene.insert_primitive(scrolled);
-        scene.push_layer(scaled_bounds(0., 0., 48., 16.));
+        scene.push_layer();
         for (index, ch) in "zed".chars().enumerate() {
             scene.insert_primitive(glyph_sprite(&atlas, ch, 19. + index as f32 * 8.));
         }
@@ -2047,7 +2140,7 @@ mod tests {
         let atlas = TuiAtlas::default();
         let mut scene = Scene::default();
         scene.insert_primitive(glyph_sprite(&atlas, 'x', 0.));
-        scene.push_layer(scaled_bounds(0., 0., 16., 16.));
+        scene.push_layer();
         scene.insert_primitive(fill_quad(0., 0., 16., 16., Hsla::black()));
         scene.pop_layer();
         scene.finish();
@@ -2061,7 +2154,7 @@ mod tests {
         let mut scene = Scene::default();
         scene.insert_primitive(MonochromeSprite {
             order: 0,
-            pad: 0,
+            animation: gpui::SpriteAnimationId::NONE,
             bounds: scaled_bounds(0., 0., 8., 16.),
             content_mask: full_mask(),
             color: Hsla::white(),
