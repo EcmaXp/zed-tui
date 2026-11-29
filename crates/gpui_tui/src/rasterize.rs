@@ -63,6 +63,13 @@ pub(crate) fn canvas_if_untouched(background: Rgb, canvas: Rgb) -> Rgb {
     }
 }
 
+fn holds_text(cell: &Cell) -> bool {
+    !matches!(
+        cell.glyph.as_char(),
+        Some(' ' | '☐' | '│' | '▌' | '─' | '┌' | '┐' | '└' | '┘')
+    )
+}
+
 fn paint_line_glyph(cell: &mut Cell, ch: char, color: Rgba) -> bool {
     let fg = cell.bg.blend_rgba(color);
     if fg.distance(cell.bg) < MIN_LINE_CONTRAST {
@@ -545,6 +552,11 @@ impl Rasterizer<'_> {
         }
     }
 
+    fn holds_text_between(&self, row: i32, cols: Range<i32>) -> bool {
+        cols.filter_map(|col| self.grid.cell(col, row))
+            .any(holds_text)
+    }
+
     fn is_blank_between(&self, row: i32, cols: Range<i32>) -> bool {
         cols.filter_map(|col| self.grid.cell(col, row))
             .all(|cell| cell.glyph == ' ')
@@ -623,6 +635,8 @@ impl Rasterizer<'_> {
             let top = has_top && row == first_row;
             let bottom = has_bottom && row == last_row;
             let is_edge_row = top || bottom;
+            let edge_row_holds_text =
+                is_edge_row && self.holds_text_between(row, first_col + 1..last_col);
             let is_blank_frame_row =
                 is_boxed && is_edge_row && self.is_blank_between(row, first_col + 1..last_col);
             let cell_top = row as f32 * CELL_HEIGHT;
@@ -660,9 +674,15 @@ impl Rasterizer<'_> {
                     (_, _, _, true) => '│',
                     _ => continue,
                 };
+                if ch == '─' && edge_row_holds_text {
+                    continue;
+                }
                 self.line_char(col, row, ch, color);
             }
-            if is_edge_row && let Some(rules) = self.rules_in_row(row) {
+            if is_edge_row
+                && !edge_row_holds_text
+                && let Some(rules) = self.rules_in_row(row)
+            {
                 rules.push(first_col + 1..last_col);
             }
         }
@@ -673,12 +693,7 @@ impl Rasterizer<'_> {
             let mark = cols.clone().find_map(|col| {
                 self.grid
                     .cell_mut(col, row)
-                    .filter(|cell| {
-                        !matches!(
-                            cell.glyph.as_char(),
-                            Some(' ' | '☐' | '│' | '▌' | '─' | '┌' | '┐' | '└' | '┘')
-                        )
-                    })
+                    .filter(|cell| holds_text(cell))
                     .map(|cell| cell.fg)
             });
             for col in cols.clone() {
