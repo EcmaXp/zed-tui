@@ -10,7 +10,7 @@ use gpui_tui::{CellGrid, TuiPlatform};
 use settings::SettingsStore;
 use ui::{KeyBinding, KeybindingHint, TintColor, prelude::*};
 
-fn keybinding(source: &str) -> KeyBinding {
+fn keybinding(source: &'static str) -> KeyBinding {
     let keystrokes = source
         .split_whitespace()
         .map(|keystroke| KeybindingKeystroke::from_keystroke(Keystroke::parse(keystroke).unwrap()))
