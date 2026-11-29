@@ -11,10 +11,11 @@ use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, Bounds, ClipboardItem, CursorStyle,
-    DisplayId, DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, PathPromptOptions,
-    Pixels, Platform, PlatformDisplay, PlatformInput, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, RunnableVariant, Task,
-    ThermalState, WindowAppearance, WindowKind, WindowParams,
+    DisplayId, DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OperatingSystem,
+    PathPromptOptions, Pixels, Platform, PlatformDisplay, PlatformInfo, PlatformInput,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTarget, PlatformTextSystem,
+    PlatformWindow, Point, RunnableVariant, Task, ThermalState, WindowAppearance, WindowKind,
+    WindowParams,
 };
 use gpui_util::ResultExt as _;
 use uuid::Uuid;
@@ -131,6 +132,10 @@ impl PlatformDisplay for TuiDisplay {
 
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds.get()
+    }
+
+    fn refresh_interval(&self) -> Option<Duration> {
+        None
     }
 }
 
@@ -396,6 +401,21 @@ impl TuiPlatform {
 }
 
 impl Platform for TuiPlatform {
+    fn platform_info(&self) -> PlatformInfo {
+        PlatformInfo {
+            os: if gpui::uses_mac_key_conventions() {
+                OperatingSystem::Mac
+            } else if cfg!(windows) {
+                OperatingSystem::Windows
+            } else {
+                OperatingSystem::Linux
+            },
+            target: PlatformTarget::Native,
+        }
+    }
+
+    fn on_displays_changed(&self, _callback: Box<dyn FnMut()>) {}
+
     fn background_executor(&self) -> BackgroundExecutor {
         self.background_executor.clone()
     }

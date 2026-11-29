@@ -1204,7 +1204,7 @@ impl Render for ModifierRecorder {
     }
 }
 
-fn key_down(keystroke: &str) -> PlatformInput {
+fn key_down(keystroke: &'static str) -> PlatformInput {
     PlatformInput::KeyDown(KeyDownEvent {
         keystroke: Keystroke::parse(keystroke).unwrap(),
         is_held: false,

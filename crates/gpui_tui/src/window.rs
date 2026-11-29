@@ -256,7 +256,7 @@ impl TuiWindowHandle {
             PlatformInput::MouseUp(event) => event.position -= origin,
             PlatformInput::MouseMove(event) => event.position -= origin,
             PlatformInput::MouseExited(event) => event.position -= origin,
-            PlatformInput::ScrollWheel(event) => event.position -= origin,
+            PlatformInput::Scroll(event) => event.position -= origin,
             _ => {}
         }
         input
@@ -603,6 +603,8 @@ impl PlatformWindow for TuiWindow {
     }
 
     fn on_moved(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_display_changed(&self, _callback: Box<dyn FnMut()>) {}
 
     fn on_should_close(&self, _callback: Box<dyn FnMut() -> bool>) {}
 
