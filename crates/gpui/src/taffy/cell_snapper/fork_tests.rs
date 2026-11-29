@@ -1,6 +1,6 @@
 use crate::{
     self as gpui, App, BackgroundExecutor, BoxShadow, Context, DispatchPhase, FocusHandle,
-    ForegroundExecutor, InteractiveElement as _, IntoElement, IsZero as _, KeyDownEvent, Keystroke,
+    ForegroundExecutor, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
     MouseMoveEvent, ParentElement as _, PlatformInput, Render, Styled as _, TestAppContext,
     TestDispatcher, Window, black, div, point, px, red,
 };
@@ -34,19 +34,16 @@ impl Render for FramedSurface {
 #[gpui::test]
 fn framed_surfaces_paint_all_four_borders_outside_a_cell_grid(cx: &mut crate::TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| FramedSurface);
-    let border_widths = cx
-        .update(|window, _| {
-            window
-                .painted_quads()
-                .into_iter()
-                .map(|quad| quad.border_widths)
-                .find(|widths| widths.any(|width| !width.is_zero()))
-        })
-        .expect("the framed surface paints its border");
-    assert!(
-        !border_widths.any(|width| width.is_zero()),
-        "{border_widths:?}"
-    );
+    let border_strips = cx.update(|window, _| {
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.background.as_solid() == Some(red()))
+            .map(|quad| quad.content_mask.bounds)
+            .filter(|strip| !strip.is_empty())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(border_strips.len(), 4, "{border_strips:?}");
 }
 
 struct KeyDownRenderCounter {

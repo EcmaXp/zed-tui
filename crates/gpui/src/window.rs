@@ -5090,7 +5090,7 @@ impl Window {
 
         let is_rectangle =
             quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
-        if has_background && is_rectangle {
+        if (has_background && is_rectangle) || self.text_system.renders_to_cell_grid() {
             self.next_frame.scene.insert_primitive(quad);
             return;
         }
