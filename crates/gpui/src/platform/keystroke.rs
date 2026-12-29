@@ -3,9 +3,22 @@ use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
     fmt::{Display, Write},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::{OperatingSystem, PlatformKeyboardMapper};
+
+static MAC_KEY_CONVENTIONS: AtomicBool = AtomicBool::new(cfg!(target_os = "macos"));
+
+#[expect(missing_docs)]
+pub fn use_linux_key_conventions() {
+    MAC_KEY_CONVENTIONS.store(false, Ordering::Relaxed);
+}
+
+#[expect(missing_docs)]
+pub fn uses_mac_key_conventions() -> bool {
+    MAC_KEY_CONVENTIONS.load(Ordering::Relaxed)
+}
 
 /// This is a helper trait so that we can simplify the implementation of some functions
 pub trait AsKeystroke {
