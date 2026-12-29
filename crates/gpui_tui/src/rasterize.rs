@@ -930,6 +930,11 @@ fn clamp_point(value: Point<f32>, min: Point<f32>, max: Point<f32>) -> Point<f32
     Point::new(value.x.max(min.x).min(max.x), value.y.max(min.y).min(max.y))
 }
 
+// Coverage test adapted from https://github.com/EricLengyel/Slug/blob/be3c13eb7d63f9e8aa5c583e42d92c374cb91d98/SlugPixelShader.hlsl
+// by way of fs_path_tile in crates/gpui_wgpu/src/shaders.wgsl.
+// Copyright (c) 2017 Eric Lengyel.
+// Licensed under the MIT license.
+
 fn tile_covers(tile: &PathTile, curves: &[PathCurve], even_odd: bool, center: Point<f32>) -> bool {
     if center.x < tile.curves_top_left.x
         || center.y < tile.curves_top_left.y
